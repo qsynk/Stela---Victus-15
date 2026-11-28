@@ -479,7 +479,7 @@ fn prefetch_parallel(
     if wanted.is_empty() {
         return Ok(0);
     }
-    wanted.sort_by(|a, b| b.length.cmp(&a.length));
+    wanted.sort_by_key(|a| std::cmp::Reverse(a.length));
     fs::create_dir_all(cache)?;
     ensure!(
         !fs::symlink_metadata(cache)?.is_symlink(),
