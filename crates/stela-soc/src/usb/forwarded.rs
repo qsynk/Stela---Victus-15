@@ -666,13 +666,15 @@ impl Forwarded {
         if value == 0 {
             return;
         }
+        let mut endpoints = Vec::new();
         for alt in &self.parsed_alts {
             if alt.alternate == 0 {
                 self.active_interfaces.insert(alt.interface, 0);
-                for &ep in &alt.endpoints {
-                    self.install_endpoint(ep);
-                }
+                endpoints.extend_from_slice(&alt.endpoints);
             }
+        }
+        for ep in endpoints {
+            self.install_endpoint(ep);
         }
     }
 
