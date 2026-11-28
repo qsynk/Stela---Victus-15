@@ -638,8 +638,12 @@ impl DataRings {
         let mut scratch = [0u8; RPQ_SLOT_BYTES];
         for _ in 0..cnt {
             let slot_off = self.rpq_wp * RPQ_SLOT_BYTES;
-            self.rpq_pool
-                .sync_for_cpu(slot_off..slot_off + RPQ_SLOT_BYTES)?;
+            // SAFETY: observed RPQ hardware index advanced past `self.rpq_wp`,
+            // handing this slot to the CPU until the host index is written back.
+            unsafe {
+                self.rpq_pool
+                    .sync_for_cpu(slot_off..slot_off + RPQ_SLOT_BYTES)?;
+            }
             self.rpq_pool.read_bytes(slot_off, &mut scratch)?;
 
             let info = u32::from_le_bytes(scratch[0..4].try_into().unwrap());
@@ -726,7 +730,11 @@ impl DataRings {
             let slab_idx = self.rxq_wp / RXQ_SLOTS_PER_SLAB;
             let local_off = (self.rxq_wp % RXQ_SLOTS_PER_SLAB) * RXQ_SLOT_BYTES;
             let slab = &self.rxq_slabs[slab_idx];
-            slab.sync_for_cpu(local_off..local_off + RXQ_SLOT_BYTES)?;
+            // SAFETY: observed RXQ hardware index advanced past `self.rxq_wp`,
+            // handing this slot to the CPU until the host index is written back.
+            unsafe {
+                slab.sync_for_cpu(local_off..local_off + RXQ_SLOT_BYTES)?;
+            }
             slab.read_bytes(local_off, &mut scratch)?;
 
             let info = u32::from_le_bytes(scratch[0..4].try_into().unwrap());

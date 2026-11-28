@@ -232,8 +232,12 @@ impl DmaBuffer {
         Ok(())
     }
 
-    pub(super) fn sync_for_cpu(&self, range: core::ops::Range<usize>) -> Result<(), Error> {
-        self.dma.sync_for_cpu(range)?;
+    /// # Safety
+    /// Caller proved hardware DMA is no longer writing `range` (either via a
+    /// bounded ring producer index advance or full DMA stop/drain).
+    pub(super) unsafe fn sync_for_cpu(&self, range: core::ops::Range<usize>) -> Result<(), Error> {
+        // SAFETY: forwarded from caller's DMA ownership contract for `range`.
+        unsafe { self.dma.sync_for_cpu(range)? };
         Ok(())
     }
 
