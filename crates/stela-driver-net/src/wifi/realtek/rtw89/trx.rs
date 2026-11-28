@@ -653,8 +653,7 @@ impl DataRings {
 
             if fs
                 && ls
-                && write_size >= RXBD_INFO_LEN + RXDESC_SHORT_LEN
-                && write_size <= RPQ_SLOT_BYTES
+                && (RXBD_INFO_LEN + RXDESC_SHORT_LEN..=RPQ_SLOT_BYTES).contains(&write_size)
                 && let Some(desc) = parse_rx_desc(&scratch[..write_size], RXBD_INFO_LEN)
             {
                 let mut offset = desc.offset + desc.rxd_len;

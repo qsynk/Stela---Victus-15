@@ -112,8 +112,8 @@ impl H2cSequencer {
         self.seq
     }
 
-    /// Build a complete `CH12` packet: 24-byte `txwd_body` + 8-byte `fwcmd_hdr`
-    /// + `payload`, advancing `h2c_seq` and setting `H2C_HDR_REC_ACK` whenever
+    /// Build a complete `CH12` packet (24-byte `txwd_body`, 8-byte `fwcmd_hdr`,
+    /// and `payload`), advancing `h2c_seq` and setting `H2C_HDR_REC_ACK` whenever
     /// `rack` is requested or `seq % 4 == 0` (`rtw89_h2c_pkt_set_hdr`).
     pub fn build_packet(
         &mut self,

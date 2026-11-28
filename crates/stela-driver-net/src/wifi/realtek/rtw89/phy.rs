@@ -308,9 +308,9 @@ impl TxPwrByRate {
                 continue;
             }
             let elm_rfe = element.private[2];
-            if elm_rfe == rfe_type {
-                chosen = Some(element);
-            } else if elm_rfe == 0 && chosen.is_none_or(|prev| prev.private[2] == 0) {
+            if elm_rfe == rfe_type
+                || (elm_rfe == 0 && chosen.is_none_or(|prev| prev.private[2] == 0))
+            {
                 chosen = Some(element);
             }
         }
@@ -1398,7 +1398,7 @@ pub fn set_txpwr_open_loop<I: Rtw89Io>(
     // Total = 11 dwords (`0xd2c0..=0xd2e8`).
     let mut addr = R_AX_PWR_BY_RATE;
     let mut write_slice = |io: &mut I, slice: &[i8]| -> Result<(), Error> {
-        for chunk in slice.chunks_exact(4) {
+        for chunk in slice.as_chunks::<4>().0 {
             let word = pack_s8x4([
                 to_mac(chunk[0]),
                 to_mac(chunk[1]),

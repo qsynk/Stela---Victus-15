@@ -476,7 +476,7 @@ fn a_uac2_host_driver_captures_and_plays_on_duplex_audio() {
         }
     }
     assert_eq!(filled, captured.len());
-    for (n, chunk) in captured.chunks_exact(4).enumerate() {
+    for (n, chunk) in captured.as_chunks::<4>().0.iter().enumerate() {
         let left = i16::from_le_bytes([chunk[0], chunk[1]]);
         let right = i16::from_le_bytes([chunk[2], chunk[3]]);
         assert_eq!(left, (n + 1) as i16);
