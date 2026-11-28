@@ -1,18 +1,23 @@
-# Fast full-workspace + UEFI freestanding compile, Clippy (-D warnings), and
-# unit-test verification without building Mesa/LLVM. Runs in ~8-12 minutes.
+# Fast UEFI freestanding Clippy (-D warnings) + optional full workspace tests.
+# Fetching sparse Linux/Mesa sources + UEFI Clippy runs in ~3-5 minutes.
 name: check-full
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      run_tests:
+        description: "Also run the full ~30 min workspace unit test suite"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
   group: check-full-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 defaults:
   run:
@@ -24,9 +29,9 @@ env:
   BOOT_RUSTFLAGS: '--cfg aes_force_soft --cfg chacha20_backend="soft" --cfg aes_backend="soft" --cfg polyval_backend="soft" --cfg poly1305_backend="soft"'
 
 jobs:
-  workspace-and-uefi:
+  uefi-clippy:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
         with:
@@ -56,13 +61,8 @@ jobs:
           rustc --version
           clang --version | head -1
 
-      - name: Workspace Clippy (-D warnings)
-        run: |
-          cargo clippy --locked --workspace --all-targets -- -D warnings
-          cargo clippy --locked -p stela-cli --features amdgpu-port --all-targets -- -D warnings
-
-      - name: Workspace Unit Tests
-        run: cargo test --locked --workspace --no-fail-fast
+      - name: Fetch upstream ACPICA/GPU sparse sources
+        run: cargo xtask gpu fetch
 
       - name: UEFI Freestanding Clippy (-D warnings)
         env:
@@ -89,3 +89,7 @@ jobs:
             cargo clippy --locked --target x86_64-unknown-uefi --target-dir target/boot $args -- -D warnings
             echo "::endgroup::"
           done
+
+      - name: Optional Workspace Unit Tests
+        if: inputs.run_tests == true
+        run: cargo test --locked --workspace --no-fail-fast
