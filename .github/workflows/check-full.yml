@@ -62,7 +62,7 @@ jobs:
           cargo clippy --locked -p stela-cli --features amdgpu-port --all-targets -- -D warnings
 
       - name: Workspace Unit Tests
-        run: cargo test --locked --workspace
+        run: cargo test --locked --workspace --no-fail-fast
 
       - name: UEFI Freestanding Clippy (-D warnings)
         env:
