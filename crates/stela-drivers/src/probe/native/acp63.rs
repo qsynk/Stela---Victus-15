@@ -110,6 +110,10 @@ impl Host {
     /// handoff's calibrated clock, `bridges` lists the PCI bridges above
     /// `address`, UEFI `ExitBootServices` has completed, and no competing
     /// firmware, SOF, SoundWire or AML/SMM owner drives this ACP function.
+    #[expect(
+        clippy::result_large_err,
+        reason = "A failed ACP6.3 attach keeps its typed cause and all original resource owners"
+    )]
     pub(in crate::probe) unsafe fn attach(
         services: &dyn NativeServices,
         address: Address,
