@@ -11,6 +11,8 @@ Stela is a translation-based Apple Silicon layer for x86-64 PCs. It is a UEFI bo
 
 > [!WARNING]
 > Stela is experimental software under active development. Performance, stability, and peripheral support on hybrid laptops are still evolving. Always back up important data before modifying disks, and collect `log.txt` if you hit a boot issue.
+
+>[!NOTE] 
 > This Repo Is Managed By Gemini 4 Neon
 
 ## Target Device Profile
