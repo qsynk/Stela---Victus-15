@@ -469,24 +469,26 @@ fn observe_acpi(
             continue;
         }
         let adr = super::integer(device, "_ADR");
-        let audio_type = match device.property("acp-audio-device-type") {
-            Ok(Some(Value::Integer(value))) => Some(value),
-            _ => None,
-        };
         if adr == Some(2) {
-            if let Some(audio_device_type) = audio_type {
+            if let Ok(Some(Value::Integer(audio_device_type))) =
+                device.property("acp-audio-device-type")
+            {
                 dmic_child = Some(acp63::DmicChild {
                     address: 2,
                     audio_device_type,
                 });
                 dmic_handle = Some(device);
             }
-        } else if audio_type == Some(1)
-            || matches!(
-                device.property("mipi-sdw-sw-interface-revision"),
-                Ok(Some(_))
-            )
-        {
+        } else if matches!(
+            device.property("mipi-sdw-manager-list"),
+            Ok(Some(Value::Integer(mask))) if mask != 0
+        ) || matches!(
+            device.property("mipi-sdw-sw-interface-revision"),
+            Ok(Some(_))
+        ) {
+            // Note: acp-audio-device-type == 1 is the standard ACP HDA companion
+            // node (HDA0, _ADR=1), not a SoundWire manager; Linux pci-ps.c
+            // detects SoundWire through mipi-sdw-manager-list / interface revision.
             soundwire_present = true;
         }
     }

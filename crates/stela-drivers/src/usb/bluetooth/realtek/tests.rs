@@ -735,3 +735,24 @@ fn v2_validated_metadata_and_alias_receipt_survive_rejected_upload_or_boot() {
         assert!(hci.submit_command(&[3, 0x0c, 0]).is_err());
     }
 }
+#[test]
+fn rtl8852btu_accepts_unimplemented_ffff_register_subversion_only_for_8852bt() {
+    let bt_usb = UsbIdentity {
+        vendor: 0x0bda,
+        product: 0xb86a,
+        revision: 0x0100,
+    };
+    let bt_version = LocalVersion::parse(&[0, 12, 135, 0, 12, 93, 0, 82, 136]).unwrap();
+    let selected = Identity::select(bt_usb, bt_version.clone(), 0xffff, None, 0, [0, 0]).unwrap();
+    assert_eq!(selected.project, Project::Rtl8852Btu);
+    assert_eq!(selected.register_subversion, 0xffff);
+    assert!(Identity::select(bt_usb, bt_version, 0x8851, None, 0, [0, 0]).is_err());
+
+    let bu_usb = UsbIdentity {
+        vendor: 0x0bda,
+        product: 0xb85b,
+        revision: 0x0100,
+    };
+    let bu_version = LocalVersion::parse(&version(Project::Rtl8852Bu, false)).unwrap();
+    assert!(Identity::select(bu_usb, bu_version, 0xffff, None, 0, [0, 0]).is_err());
+}

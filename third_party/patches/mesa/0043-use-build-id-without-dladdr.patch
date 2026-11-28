@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Stela <stela@localhost>
+Date: Sat, 28 Nov 2026 15:10:00 +0000
+Subject: [PATCH] util/disk_cache: use build_id without dladdr when HAVE_BUILD_ID is set
+
+In freestanding builds where HAVE_DLADDR is stripped (no dynamic linker
+dladdr), disk_cache_get_function_identifier previously fell through to the
+stub returning false even when HAVE_BUILD_ID is 1 and a static build ID
+provider (compat/mesa/build_id.c) is linked. That caused RADV physical device
+enumeration to fail in radv_device_get_cache_uuid with "cannot generate UUID".
+
+Include util/build_id.h unconditionally and provide a HAVE_BUILD_ID branch
+for disk_cache_get_function_identifier when HAVE_DLADDR is undefined.
+
+---
+ src/util/disk_cache.h | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/src/util/disk_cache.h b/src/util/disk_cache.h
+--- a/src/util/disk_cache.h
++++ b/src/util/disk_cache.h
+@@ -27,7 +27,7 @@
+ #ifdef HAVE_DLFCN_H
+ #include <dlfcn.h>
+ #include <stdio.h>
+-#include "util/build_id.h"
+ #endif
++#include "util/build_id.h"
+ #include <assert.h>
+ #include <stdint.h>
+@@ -120,6 +120,16 @@ disk_cache_get_function_identifier(void *ptr, blake3_hasher *ctx)
+       return false;
+    return true;
+ }
++#elif HAVE_BUILD_ID
++static inline bool
++disk_cache_get_function_identifier(void *ptr, blake3_hasher *ctx)
++{
++   const struct build_id_note *note = build_id_find_nhdr_for_addr(ptr);
++   if (!note)
++      return false;
++   _mesa_blake3_update(ctx, build_id_data(note), build_id_length(note));
++   return true;
++}
+ #elif DETECT_OS_WINDOWS
+ bool
+ disk_cache_get_function_identifier(void *ptr, blake3_hasher *ctx);
+--
+2.43.0

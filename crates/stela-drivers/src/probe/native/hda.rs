@@ -674,6 +674,15 @@ pub(in crate::probe) unsafe fn attach(
         mapping: None,
         minimum: Some(minimum),
     };
+    if let Err(error) = cold
+        .requester
+        .as_mut()
+        .unwrap()
+        .function_mut()
+        .power_up(cold.minimum.as_ref().unwrap().as_ref())
+    {
+        return Err((error.into(), Some(Box::new(cold))));
+    }
     let bars = match cold.requester.as_mut().unwrap().function_mut().bars() {
         Ok(bars) => bars,
         Err(error) => return Err((error.into(), Some(Box::new(cold)))),
@@ -683,6 +692,15 @@ pub(in crate::probe) unsafe fn attach(
         Err(e) => return Err((Error::Native(e), Some(Box::new(cold)))),
     };
     cold.mapping = Some(mapping);
+    if let Err(error) = cold
+        .requester
+        .as_mut()
+        .unwrap()
+        .function_mut()
+        .enable_polled_decode()
+    {
+        return Err((error.into(), Some(Box::new(cold))));
+    }
     let bar = bars[0].expect("map checked BAR0");
     let window = (|| {
         let mapping = cold.mapping.as_ref().unwrap();

@@ -115,11 +115,16 @@ impl Identity {
             Project::Rtl8852Bu => (0x8852, 0xb, 0xb),
             Project::Rtl8852Btu => (0x8852, 0x87, 0xc),
         };
+        // Newer EPATCH v2 RTL8852BT controllers do not expose the legacy
+        // 0x80280438 subversion register and return 0xffff, falling back to
+        // HCI Read Local Version's LMP subversion (matching Linux btrtl.c).
+        let register_subversion_ok = register_subversion == lmp
+            || (project == Project::Rtl8852Btu && register_subversion == 0xffff);
         if version.manufacturer() != 0x005d
             || version.lmp_subversion() != lmp
             || version.hci_revision() != hci_rev
             || version.hci_version() != hci_ver
-            || register_subversion != lmp
+            || !register_subversion_ok
             || (project == Project::Rtl8822B
                 && (register_revision.is_none() || register_revision == Some(0x000e)))
         {
