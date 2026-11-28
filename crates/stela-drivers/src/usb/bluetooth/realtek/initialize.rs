@@ -4,7 +4,7 @@
 //! HCI synchronization, failure quarantine and owned observations are Stela glue.
 use super::{
     Attempt, Configuration, ConfigurationEvidence, ContainerVersion, DownloadResponse, Error,
-    Identity, LocalVersion, OwnedReport, Patch, Project, Result, UsbIdentity, V2Patch,
+    Identity, LocalVersion, OwnedReport, Patch, Result, UsbIdentity, V2Patch,
 };
 use crate::firmware::{ErrorKind as ResourceErrorKind, Provider, Requirement};
 use crate::usb::bluetooth::{

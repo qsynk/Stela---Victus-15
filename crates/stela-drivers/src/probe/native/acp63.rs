@@ -171,7 +171,7 @@ impl Host {
         }
         let bars = match preparing.function_mut().bars() {
             Ok(bars) => bars,
-            Err(error) => return Err(keep(AttachError::Block(error), preparing)),
+            Err(error) => return Err(keep(AttachError::Config(error), preparing)),
         };
         let bar = match bars[0] {
             Some(bar @ Bar::Memory { .. }) => bar,
