@@ -5,9 +5,75 @@ use indicatif::{HumanBytes, ProgressBar, ProgressStyle};
 use std::{
     io::{self, IsTerminal, Read, Write},
     path::Path,
-    sync::OnceLock,
-    time::Duration,
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+    },
+    time::{Duration, Instant},
 };
+
+const PLAIN_INTERVAL: Duration = Duration::from_secs(3);
+const MIB: f64 = (1024 * 1024) as f64;
+
+struct PlainProgress {
+    total: AtomicU64,
+    done: AtomicU64,
+    started: Instant,
+    last_log: Mutex<Instant>,
+    logged: AtomicBool,
+}
+
+impl PlainProgress {
+    fn new(total: u64) -> Self {
+        let now = Instant::now();
+        Self {
+            total: AtomicU64::new(total),
+            done: AtomicU64::new(0),
+            started: now,
+            last_log: Mutex::new(now),
+            logged: AtomicBool::new(false),
+        }
+    }
+
+    fn maybe_log(&self, label: &str, done: u64) {
+        let total = self.total.load(Ordering::Relaxed);
+        if total == 0 || done == 0 {
+            return;
+        }
+        let Ok(mut last) = self.last_log.try_lock() else {
+            return;
+        };
+        let now = Instant::now();
+        if now.duration_since(*last) < PLAIN_INTERVAL {
+            return;
+        }
+        *last = now;
+        self.logged.store(true, Ordering::Relaxed);
+        let pct = (u128::from(done.min(total)) * 100) / u128::from(total);
+        let elapsed = now.duration_since(self.started).as_secs_f64().max(0.001);
+        let rate = done as f64 / MIB / elapsed;
+        eprintln!(
+            "{label}: {pct:>3}% ({:.1} / {:.1} MiB, {rate:.1} MiB/s)",
+            done as f64 / MIB,
+            total as f64 / MIB,
+        );
+    }
+
+    fn finish(&self, label: &str) {
+        if !self.logged.load(Ordering::Relaxed) {
+            return;
+        }
+        let total = self.total.load(Ordering::Relaxed);
+        let done = self.done.load(Ordering::Relaxed).max(total);
+        let elapsed = self.started.elapsed().as_secs_f64().max(0.001);
+        let rate = done as f64 / MIB / elapsed;
+        eprintln!(
+            "{label}: 100% ({:.1} MiB in {:.1}s, {rate:.1} MiB/s)",
+            done as f64 / MIB,
+            elapsed,
+        );
+    }
+}
 
 /// The wizard timeline's styled glyphs: a running, finished and stopped
 /// step, and the rail between steps.
@@ -44,6 +110,7 @@ const MARGIN: &str = "  ";
 
 pub(crate) struct Phase {
     bar: Option<ProgressBar>,
+    plain: Option<PlainProgress>,
     label: String,
     finished: bool,
 }
@@ -51,7 +118,8 @@ pub(crate) struct Phase {
 impl Phase {
     pub(crate) fn bytes(label: impl Into<String>, bytes: u64) -> Self {
         let label = label.into();
-        let bar = io::stderr().is_terminal().then(|| {
+        let is_tty = io::stderr().is_terminal();
+        let bar = is_tty.then(|| {
             let template = format!(
                 "{}{{msg}}\n{}{{wide_bar:.173/239}} {{percent:>3}}%  {{bytes}}/{{total_bytes}}  \
                  {{bytes_per_sec}}  ETA {{eta_precise}}{MARGIN}",
@@ -67,8 +135,10 @@ impl Phase {
             bar.enable_steady_tick(Duration::from_millis(200));
             bar
         });
+        let plain = (!is_tty && bytes > 0).then(|| PlainProgress::new(bytes));
         Self {
             bar,
+            plain,
             label,
             finished: false,
         }
@@ -87,14 +157,26 @@ impl Phase {
         });
         Self {
             bar,
+            plain: None,
             label,
             finished: false,
         }
     }
 
+    pub(crate) fn suppress_plain(&mut self) {
+        self.plain = None;
+    }
+
     pub(crate) fn advance(&self, bytes: u64) {
         if let Some(bar) = &self.bar {
             bar.inc(bytes);
+        }
+        if let Some(plain) = &self.plain {
+            let done = plain
+                .done
+                .fetch_add(bytes, Ordering::Relaxed)
+                .saturating_add(bytes);
+            plain.maybe_log(&self.label, done);
         }
     }
 
@@ -103,11 +185,17 @@ impl Phase {
             bar.set_position(bytes);
             bar.reset_eta();
         }
+        if let Some(plain) = &self.plain {
+            plain.done.store(bytes, Ordering::Relaxed);
+        }
     }
 
     pub(crate) fn add_work(&self, bytes: u64) {
         if let Some(bar) = &self.bar {
             bar.set_length(bar.length().unwrap_or(0).saturating_add(bytes));
+        }
+        if let Some(plain) = &self.plain {
+            plain.total.fetch_add(bytes, Ordering::Relaxed);
         }
     }
 
@@ -126,6 +214,9 @@ impl Phase {
                     bar.finish_with_message(format!("{} · {}", self.label, HumanBytes(total)));
                 }
             }
+        }
+        if let Some(plain) = &self.plain {
+            plain.finish(&self.label);
         }
         self.finished = true;
     }

@@ -1397,7 +1397,7 @@ pub const AMDGPU: &[Recipe] = &[
     amdgpu_20261019(
         "amdgpu/gc_11_0_4_pfp.bin",
         263424,
-        "e475f7e1afd6d475c164f0109446bdb76c37bb02db45b945fe17ceb7a80cd84f",
+        "e475f7e1afd6d475c164f109446bdb76c37bb02db45b945fe17ceb7a80cd984f",
     ),
     amdgpu_20261019(
         "amdgpu/gc_11_0_4_rlc.bin",

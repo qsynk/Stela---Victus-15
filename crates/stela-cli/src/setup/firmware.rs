@@ -8,6 +8,10 @@ use std::{
     fs::{self, File},
     io::{self, IsTerminal, Read, Write},
     path::Path,
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 use stela_drivers::firmware::{Requirement, Target};
@@ -412,6 +416,9 @@ pub(super) fn bundle_summary() -> String {
     )
 }
 
+/// Concurrent HTTP transfers during firmware bundle prefetching.
+const PARALLEL_DOWNLOADS: usize = 6;
+
 /// Download every file of the complete bundle that neither the cache nor
 /// the stick's data volume `volume` (when it exists yet) holds, before
 /// setup, `repair` or `update` changes anything on the stick: a failed
@@ -422,52 +429,166 @@ pub(super) fn prefetch_bundle(mount_image: &[u8], volume: Option<&Path>) -> Resu
         return Ok(());
     }
     let client = client()?;
-    prefetch(
+    prefetch_parallel(
         &bundle::complete(),
         &super::cache_dir().join("firmware"),
         volume
             .map(|volume| volume.join(bundle::DIRECTORY))
             .as_deref(),
-        &mut |artifact| download(&client, artifact),
+        &|artifact| download(&client, artifact),
     )
     .context("the firmware bundle could not be downloaded, so the stick was left as it was")?;
     Ok(())
 }
 
-/// [`prefetch_bundle`] of `files` into `cache` through `download`; the
-/// files `on_stick` already holds by hash are not downloaded. Returns how
-/// many files were downloaded.
+/// Unique artifacts in `files` missing from both `cache` and `on_stick`.
+fn collect_wanted<'a>(
+    files: &[(&'a Artifact, &'a Artifact)],
+    cache: &Path,
+    on_stick: Option<&Path>,
+) -> Vec<&'a Artifact> {
+    let mut wanted: Vec<&'a Artifact> = Vec::new();
+    for (object, notice) in files {
+        for (artifact, path) in [
+            (*object, bundle::object_path(object.sha256)),
+            (*notice, bundle::notice_path(notice.sha256)),
+        ] {
+            if wanted.iter().any(|seen| seen.sha256 == artifact.sha256) {
+                continue;
+            }
+            let cached = holds(&cache.join(artifact.sha256), artifact);
+            let kept = on_stick.is_some_and(|directory| holds(&directory.join(&path), artifact));
+            if !cached && !kept {
+                wanted.push(artifact);
+            }
+        }
+    }
+    wanted
+}
+
+/// [`prefetch_bundle`] of `files` into `cache` through concurrent `download`
+/// workers; files `on_stick` already holds by hash are skipped. Largest files
+/// start first so big GPU blobs overlap with the many small Wi-Fi/BT/AMD files.
+fn prefetch_parallel(
+    files: &[(&Artifact, &Artifact)],
+    cache: &Path,
+    on_stick: Option<&Path>,
+    download: &(dyn Fn(&Artifact) -> Result<Vec<u8>> + Sync),
+) -> Result<usize> {
+    let mut wanted = collect_wanted(files, cache, on_stick);
+    if wanted.is_empty() {
+        return Ok(0);
+    }
+    wanted.sort_by(|a, b| b.length.cmp(&a.length));
+    fs::create_dir_all(cache)?;
+    ensure!(
+        !fs::symlink_metadata(cache)?.is_symlink(),
+        "firmware cache directory is a symlink"
+    );
+    let total_files = wanted.len();
+    let total_bytes: u64 = wanted.iter().map(|artifact| artifact.length as u64).sum();
+    let plain = !io::stderr().is_terminal();
+    if plain {
+        eprintln!(
+            "Downloading firmware ({total_files} files, {:.1} MiB)",
+            total_bytes as f64 / MIB as f64
+        );
+    }
+    let mut progress = crate::progress::Phase::bytes("Downloading firmware", total_bytes);
+    progress.suppress_plain();
+    let workers = total_files.min(PARALLEL_DOWNLOADS);
+    let next = AtomicUsize::new(0);
+    let failed = AtomicBool::new(false);
+    let done_files = AtomicUsize::new(0);
+    let done_bytes = AtomicU64::new(0);
+    let first_error: Mutex<Option<anyhow::Error>> = Mutex::new(None);
+    let store_lock: Mutex<()> = Mutex::new(());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                loop {
+                    if failed.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&artifact) = wanted.get(index) else {
+                        break;
+                    };
+                    let bytes = match download(artifact) {
+                        Ok(bytes) => bytes,
+                        Err(error) => {
+                            failed.store(true, Ordering::Relaxed);
+                            let mut slot = first_error
+                                .lock()
+                                .unwrap_or_else(PoisonError::into_inner);
+                            if slot.is_none() {
+                                *slot = Some(error);
+                            }
+                            break;
+                        }
+                    };
+                    let stored = {
+                        let _guard = store_lock
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner);
+                        let result = store(cache, artifact, &bytes);
+                        if result.is_ok() {
+                            progress.advance(artifact.length as u64);
+                            let count = done_files.fetch_add(1, Ordering::Relaxed) + 1;
+                            let written = done_bytes
+                                .fetch_add(artifact.length as u64, Ordering::Relaxed)
+                                + artifact.length as u64;
+                            if plain {
+                                eprintln!(
+                                    "  [{count}/{total_files}] {:.1}/{:.1} MiB  {}",
+                                    written as f64 / MIB as f64,
+                                    total_bytes as f64 / MIB as f64,
+                                    artifact.member,
+                                );
+                            }
+                        }
+                        result
+                    };
+                    if let Err(error) = stored {
+                        failed.store(true, Ordering::Relaxed);
+                        let mut slot = first_error
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner);
+                        if slot.is_none() {
+                            *slot = Some(error);
+                        }
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    if let Some(error) = first_error
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner)
+    {
+        return Err(error);
+    }
+    progress.finish();
+    if plain {
+        eprintln!("Firmware downloaded");
+    }
+    Ok(total_files)
+}
+
+/// Sequential [`prefetch_parallel`] helper retained for deterministic unit tests.
+#[cfg(test)]
 fn prefetch(
     files: &[(&Artifact, &Artifact)],
     cache: &Path,
     on_stick: Option<&Path>,
     download: &mut dyn FnMut(&Artifact) -> Result<Vec<u8>>,
 ) -> Result<usize> {
-    let mut wanted: Vec<(&Artifact, String)> = Vec::new();
-    for (object, notice) in files {
-        for (artifact, path) in [
-            (*object, bundle::object_path(object.sha256)),
-            (*notice, bundle::notice_path(notice.sha256)),
-        ] {
-            if wanted
-                .iter()
-                .any(|(seen, _)| seen.sha256 == artifact.sha256)
-            {
-                continue;
-            }
-            let cached = holds(&cache.join(artifact.sha256), artifact);
-            let kept = on_stick.is_some_and(|directory| holds(&directory.join(&path), artifact));
-            if !cached && !kept {
-                wanted.push((artifact, path));
-            }
-        }
-    }
+    let wanted = collect_wanted(files, cache, on_stick);
     if wanted.is_empty() {
         return Ok(0);
     }
-    let bytes: usize = wanted.iter().map(|(artifact, _)| artifact.length).sum();
-    // The bar draws only on a terminal; a redirected run gets one line at
-    // each end of the download instead.
+    let bytes: usize = wanted.iter().map(|artifact| artifact.length).sum();
     let plain = !io::stderr().is_terminal();
     if plain {
         eprintln!(
@@ -476,7 +597,7 @@ fn prefetch(
         );
     }
     let progress = crate::progress::Phase::bytes("Downloading firmware", bytes as u64);
-    for (artifact, _) in &wanted {
+    for artifact in &wanted {
         let bytes = download(artifact)?;
         store(cache, artifact, &bytes)?;
         progress.advance(artifact.length as u64);
@@ -772,6 +893,7 @@ fn client() -> Result<Client> {
         .connect_timeout(Duration::from_secs(30))
         // The blocking client applies this to each read, not the transfer.
         .timeout(IDLE_TIMEOUT)
+        .pool_max_idle_per_host(PARALLEL_DOWNLOADS)
         .redirect(Policy::none())
         .build()?)
 }
@@ -1310,6 +1432,45 @@ mod tests {
         assert!(
             !cache.join(a.sha256).exists(),
             "the stick's file was never downloaded"
+        );
+    }
+
+    #[test]
+    fn prefetch_parallel_downloads_missing_files_and_skips_cached() {
+        let catalog = synthetic();
+        let [(a, a_bytes), (b, b_bytes), (notice, notice_bytes)] = &catalog[..] else {
+            unreachable!()
+        };
+        let files: Vec<(&Artifact, &Artifact)> = vec![(a, notice), (b, notice)];
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let asked = Mutex::new(Vec::new());
+        let downloaded = prefetch_parallel(&files, &cache, None, &|artifact| {
+            asked.lock().unwrap().push(artifact.member);
+            Ok([a_bytes, b_bytes, notice_bytes]
+                .into_iter()
+                .zip([a, b, notice])
+                .find(|(_, candidate)| candidate.sha256 == artifact.sha256)
+                .unwrap()
+                .0
+                .clone())
+        })
+        .unwrap();
+        assert_eq!(downloaded, 3);
+        assert_eq!(asked.lock().unwrap().len(), 3);
+        assert_eq!(read_cached(&cache.join(a.sha256), a).unwrap(), *a_bytes);
+        assert_eq!(read_cached(&cache.join(b.sha256), b).unwrap(), *b_bytes);
+        assert_eq!(
+            read_cached(&cache.join(notice.sha256), notice).unwrap(),
+            *notice_bytes
+        );
+        // Second call sees everything cached and makes zero requests.
+        assert_eq!(
+            prefetch_parallel(&files, &cache, None, &|_| {
+                anyhow::bail!("unexpected download")
+            })
+            .unwrap(),
+            0
         );
     }
 

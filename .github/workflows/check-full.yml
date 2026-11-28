@@ -61,6 +61,13 @@ jobs:
           rustc --version
           clang --version | head -1
 
+      - name: Host CLI Clippy & Tests (stela-loader + stela-cli)
+        run: |
+          cargo clippy --locked -p stela-loader --all-targets -- -D warnings
+          cargo clippy --locked -p stela-cli --features amdgpu-port --all-targets -- -D warnings
+          cargo test --locked -p stela-loader --lib
+          cargo test --locked -p stela-cli --features amdgpu-port --lib
+
       - name: Fetch upstream ACPICA/GPU sparse sources
         run: cargo xtask gpu fetch
 
