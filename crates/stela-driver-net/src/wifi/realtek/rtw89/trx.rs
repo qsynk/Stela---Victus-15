@@ -912,7 +912,8 @@ mod tests {
 
         // Simulate hardware writing an RPQ release report releasing both TXWDs.
         let mut rpq_frame = [0u8; RXBD_INFO_LEN + RXDESC_SHORT_LEN + 8];
-        rpq_frame[0..4].copy_from_slice(&make_rxbd_info(true, true, rpq_frame.len()));
+        let rpq_len = rpq_frame.len();
+        rpq_frame[0..4].copy_from_slice(&make_rxbd_info(true, true, rpq_len));
         // Short RX desc (16 B) with pkt_size = 8.
         rpq_frame[4..8].copy_from_slice(&8u32.to_le_bytes());
         let rpp0 = replace_bits32(0, RTW89_PCI_RPP_QSEL, u32::from(RTW89_TX_QSEL_B0_MGMT))

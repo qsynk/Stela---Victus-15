@@ -161,9 +161,11 @@ mod tests {
         let no_db = format!("{}", AttachError::NoRegulatoryDatabase);
         assert!(no_db.contains("RTL8852BE-VT"));
 
-        let bad_country = regdb(&[(*b"US", &[(2_402_000, 2_472_000, 0, 2000)])])
-            .select(*b"ZZ")
-            .unwrap_err();
+        let bad_country = match regdb(&[(*b"US", &[(2_402_000, 2_472_000, 0, 2000)])]).select(*b"ZZ")
+        {
+            Err(error) => error,
+            Ok(_) => panic!("expected unknown country error"),
+        };
         let country_msg = format!("{}", AttachError::Country(*b"ZZ", bad_country));
         assert!(country_msg.contains("ZZ"));
 

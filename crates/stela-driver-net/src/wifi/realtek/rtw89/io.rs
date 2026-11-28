@@ -26,7 +26,7 @@ pub enum Error {
 }
 
 /// PCIe PHY link speed selector for AX MDIO transactions.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum PciePhySpeed {
     Gen1,
     Gen2,
