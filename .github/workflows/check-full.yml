@@ -1,0 +1,91 @@
+# Fast full-workspace + UEFI freestanding compile, Clippy (-D warnings), and
+# unit-test verification without building Mesa/LLVM. Runs in ~8-12 minutes.
+name: check-full
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-full-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  BOOT_RUSTFLAGS: '--cfg aes_force_soft --cfg chacha20_backend="soft" --cfg aes_backend="soft" --cfg polyval_backend="soft" --cfg poly1305_backend="soft"'
+
+jobs:
+  workspace-and-uefi:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Install Clang 21
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/apt.llvm.org.asc >/dev/null
+          echo "deb http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm-21.list
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends clang-21 lld-21 llvm-21
+          echo /usr/lib/llvm-21/bin >> "$GITHUB_PATH"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.rustup/toolchains
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-check-full-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'crates/stela-boot/Cargo.lock') }}
+          restore-keys: cargo-check-full-${{ hashFiles('rust-toolchain.toml') }}-
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install
+          rustc --version
+          clang --version | head -1
+
+      - name: Workspace Clippy (-D warnings)
+        run: |
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo clippy --locked -p stela-cli --features amdgpu-port --all-targets -- -D warnings
+
+      - name: Workspace Unit Tests
+        run: cargo test --locked --workspace
+
+      - name: UEFI Freestanding Clippy (-D warnings)
+        env:
+          RUSTFLAGS: ${{ env.BOOT_RUSTFLAGS }}
+        run: |
+          for args in \
+            "-p stela-driver-core --no-default-features" \
+            "-p stela-soc-data --no-default-features" \
+            "-p stela-engine --no-default-features" \
+            "-p stela-soc --no-default-features" \
+            "-p stela-runtime --no-default-features" \
+            "-p stela-tls --no-default-features" \
+            "-p stela-boot-core --features native-acpi" \
+            "-p stela-driver-base --features native-acpi" \
+            "-p stela-driver-net --features native-acpi" \
+            "-p stela-driver-storage" \
+            "-p stela-driver-audio" \
+            "-p stela-drivers --features native-acpi" \
+            "--manifest-path crates/stela-boot/Cargo.toml" \
+            "--manifest-path crates/stela-boot/Cargo.toml --features diagnostics"
+          do
+            echo "::group::UEFI clippy $args"
+            # shellcheck disable=SC2086
+            cargo clippy --locked --target x86_64-unknown-uefi --target-dir target/boot $args -- -D warnings
+            echo "::endgroup::"
+          done
