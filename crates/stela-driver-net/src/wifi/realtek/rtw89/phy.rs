@@ -1460,12 +1460,12 @@ mod tests {
     fn headline_and_branching_table_interpreter_selects_matching_rfe_branch() {
         let payload = encode_reg2(&[
             // Headlines: (rfe=0, cv=0) and (rfe=2, cv=1)
-            ((PHY_HEADLINE_VALID << 28) | 0x00_0000, 0),
+            (PHY_HEADLINE_VALID << 28, 0),
             ((PHY_HEADLINE_VALID << 28) | 0x02_0001, 0),
             // Unconditional write before branch
             (0x0010, 0x1111),
             // IF rfe=0, cv=0 -> CHECK -> write 0x0020 = 0xaaaa
-            ((PHY_COND_BRANCH_IF << 28) | 0x00_0000, 0),
+            (PHY_COND_BRANCH_IF << 28, 0),
             (PHY_COND_CHECK << 28, 0),
             (0x0020, 0xaaaa),
             // ELIF rfe=2, cv=1 -> CHECK -> write 0x0020 = 0xbbbb
